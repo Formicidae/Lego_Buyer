@@ -614,8 +614,8 @@ def _figs(ident):
 
 
 async def api_orders(request: Request):
-    """GET: the orders imported for this list. POST (multipart 'file'): import a saved BrickOwl order page and
-    match its lots to what the list (or the lists opened together, in their order) still needs."""
+    """GET: the orders imported for this list. POST (multipart 'file'): import a saved BrickOwl or LEGO.com order
+    page and match its lots to what the list (or the lists opened together, in their order) still needs."""
     ident = request.path_params["ident"]
     info, parts, keys = _target(ident)
     if not info:
@@ -626,15 +626,20 @@ async def api_orders(request: Request):
     up = form.get("file")
     if up is None or not getattr(up, "filename", None):
         return JSONResponse({"error": "Choose the saved order page first."}, status_code=400)
+    raw = await up.read()
+    page = cartparse.page_html(raw)
+    source = "LEGO" if cartparse.is_lego_order(page) else "BrickOwl"
     try:
-        order = cartparse.parse_order_page(await up.read())
+        order = cartparse.parse_lego_order_page(raw) if source == "LEGO" else cartparse.parse_order_page(raw)
     except ValueError as e:
+        if source != "LEGO" and "Brick Owl" not in page:
+            return JSONResponse({"error": "This is neither a BrickOwl order page nor a LEGO order page. Save the page that shows the order's items."}, status_code=400)
         return JSONResponse({"error": str(e)}, status_code=400)
-    old = db.find_order(ident, "BrickOwl", order["order_no"])
+    old = db.find_order(ident, source, order["order_no"])
     if old and old["applied_at"]:
         return JSONResponse({**orders.summary(old), "already": True})
     result = orders.match(info, parts, _figs(ident), order)
-    oid = db.save_order(ident, "BrickOwl", order["order_no"], order["store"], order["total"], {"order": order, "result": result},
+    oid = db.save_order(ident, source, order["order_no"], order["store"], order["total"], {"order": order, "result": result},
                         replace_id=old["id"] if old else None)
     s = orders.summary(db.get_order(oid))
     log.info("order import for %s: #%s, %d lots, %d of %d pieces placed", ident, order["order_no"], s["lots"], s["placed"], s["pieces"])

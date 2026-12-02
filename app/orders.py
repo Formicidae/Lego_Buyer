@@ -67,6 +67,13 @@ def match(info, parts, figs, order):
             if f:
                 hit = [f]
                 row.update(our_name=f["name"], img_url=f.get("img_url"), note="matched by name")
+        elif lot.get("element_id"):
+            # A LEGO order names the exact element, which is shape and colour in one.
+            hit = [p for p in usable if str(p.get("element_id") or "") == str(lot["element_id"])]
+            hit.sort(key=lambda p: p["is_spare"])
+            if hit:
+                p = hit[0]
+                row.update(our_name=p["part_name"], color_name=p["color_name"], color_rgb=p.get("color_rgb"), img_url=p.get("img_url"))
         else:
             ids = [str(x) for x in lot.get("ids") or []]
             name = lot["name"].lower()
@@ -116,12 +123,13 @@ def summary(o):
                 per[s["set_num"]]["pieces"] += s["qty"]
                 per[s["set_num"]]["lots"] += 1
     rows = res["rows"]
+    label = lambda r: f"{r['name']} ({r['element_id']})" if r.get("element_id") else r["name"]
     return {
         "id": o["id"], "order_no": o["order_no"], "store": o["store"], "date": o["data"]["order"].get("date"), "total": o["total"],
         "lots": len(rows), "pieces": sum(r["qty"] for r in rows), "placed": sum(s["qty"] for r in rows for s in r["split"]),
         "per_list": list(per.values()), "applied_at": o["applied_at"],
-        "unmatched": [{"name": r["name"], "qty": r["qty"]} for r in rows if not r["matched"]],
-        "extra": [{"name": r["name"], "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
+        "unmatched": [{"name": label(r), "qty": r["qty"]} for r in rows if not r["matched"]],
+        "extra": [{"name": f"{r['color_name']} {r['our_name']}" if r.get("element_id") and r.get("our_name") else label(r), "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
         "flagged": [{"name": r["name"], "note": r["note"]} for r in rows if r["matched"] and r["split"] and ("by name" in r["note"] or "number only" in r["note"])],
     }
 

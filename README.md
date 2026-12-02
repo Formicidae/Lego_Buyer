@@ -66,7 +66,8 @@ it to *Import a LEGO Pick a Brick bag*: every piece in the bag gets LEGO's real 
 marked as not sold, and *Pick a Brick file: LEGO side of this plan* then holds only the pieces worth
 buying there.
 
-**Orders.** After buying, save BrickOwl's page for the order (Order History, then the order) and give
+**Orders.** After buying, save the order's page (BrickOwl: Order History, then the order; LEGO.com:
+Account, Orders, the order, with *Show parts* opened; LEGO lots are matched by element id) and give
 it to *Import an order you placed* on the Buy tab of the list, or of several lists opened together.
 Each lot is matched to what is still needed and shared out to the lists in their order; *Mark as
 owned* adds those pieces to each list's owned count in one go (with an undo), and *Sorting sheet*

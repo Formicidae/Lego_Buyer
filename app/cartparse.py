@@ -224,3 +224,43 @@ def parse_order_page(data: bytes):
         raise ValueError("No items found on that order page.")
     return {"order_no": head.group(2), "store": htmlmod.unescape(head.group(1)).strip(), "date": date.group(1).strip() if date else None,
             "subtotal": money("Subtotal"), "shipping": money("Shipping"), "total": money("Order Total"), "lots": lots}
+
+
+# ---------- a saved LEGO.com order page (Account -> Orders -> Order details) ----------
+
+def is_lego_order(page: str) -> bool:
+    return "Order details" in page and "LEGO Shop" in page and "SKU:" in page
+
+
+def parse_lego_order_page(data: bytes):
+    """The same shape as parse_order_page, from LEGO.com's "Order details" page with the Pick a Brick parts
+    shown ("Show parts"). LEGO names a piece without its colour ("FLAT TILE 2X2"); the SKU is the element
+    id, which says both shape and colour, so each lot carries "element_id" and is matched on that."""
+    page = page_html(data)
+    if not is_lego_order(page):
+        raise ValueError("This doesn't look like a saved LEGO order page (Account, Orders, then the order, with its parts shown).")
+    text = [l.strip() for l in re.sub(r"<[^>]+>", "\n", page).splitlines() if l.strip()]
+
+    def after(label, pat=r".+"):
+        for n, line in enumerate(text[:-1]):
+            if line == label and re.fullmatch(pat, text[n + 1]):
+                return text[n + 1]
+        return None
+    money = lambda label: (lambda v: float(v.strip("$").replace(",", "")) if v else None)(after(label, r"\$[\d,]+\.\d{2}"))
+    lots = []
+    for chunk in re.split(r"(?=<li\b)", page):
+        sku = re.search(r"SKU:\s*</span>\s*<span[^>]*>\s*(\d{4,9})\s*<", chunk)
+        qty = re.search(r"Quantity:\s*(\d+)", chunk)
+        if not sku or not qty:
+            continue
+        name = re.search(r'<img[^>]*\balt="([^"]*)"', chunk)
+        img = re.search(r'<img[^>]*\bsrc="([^"]+)"', chunk)
+        price = re.search(r'data-test="product-price".*?\$([\d,]+\.\d{2})', chunk, re.S)
+        n = int(qty.group(1))
+        total = float(price.group(1).replace(",", "")) if price else None
+        lots.append({"name": htmlmod.unescape(name.group(1)).strip() if name else sku.group(1), "ids": [], "element_id": sku.group(1), "qty": n,
+                     "price": round(total / n, 4) if total is not None and n else None, "category": "", "img": img.group(1) if img else None, "minifig": False})
+    if not lots:
+        raise ValueError("No Pick a Brick parts found on that order page. Tap \"Show parts\" on the order before saving the page.")
+    return {"order_no": after("Order number", r"[A-Z]?\d{6,}") or "LEGO", "store": "LEGO Pick a Brick", "date": after("Order date") or after("Date placed"),
+            "subtotal": money("Subtotal"), "shipping": money("Delivery"), "total": money("Total"), "lots": lots}

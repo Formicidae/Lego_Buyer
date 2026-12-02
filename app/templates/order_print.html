@@ -39,7 +39,7 @@
   <button type="button" onclick="window.print()">Print</button>
   <label>Order rows <select id="sort">
     <option value="set">by set (whole bags first)</option>
-    <option value="page">as on the BrickOwl order</option>
+    <option value="page">as on the order page</option>
     <option value="colour">by colour</option>
   </select></label>
 </div>
@@ -57,8 +57,8 @@
     <tr data-n="{{ r.n }}" data-only="{{ r.only or '' }}" data-colour="{{ r.color_name or 'zzz' }}" data-name="{{ r.our_name or r.name }}">
       <td class="box"><i></i></td>
       <td class="pic">{% if r.img_url or r.img %}<img alt="" loading="lazy" src="{{ r.img_url or r.img }}">{% endif %}</td>
-      <td class="part"><b>{% if r.color_rgb %}<span class="dot" style="background:#{{ r.color_rgb }}"></span>{% endif %}{{ r.name }}</b>
-        <small>{% if r.ids %}{{ r.ids | join(' / ') }}{% endif %}{% if r.note %}{% if r.ids %} · {% endif %}{{ r.note }}{% endif %}</small></td>
+      <td class="part"><b>{% if r.color_rgb %}<span class="dot" style="background:#{{ r.color_rgb }}"></span>{% endif %}{% if r.element_id and r.our_name %}{{ r.color_name }} {{ r.our_name }}{% else %}{{ r.name }}{% endif %}</b>
+        <small>{% if r.element_id %}{{ r.element_id }}{% if r.our_name %} · {{ r.name }}{% endif %}{% elif r.ids %}{{ r.ids | join(' / ') }}{% endif %}{% if r.note %}{% if r.ids or r.element_id %} · {% endif %}{{ r.note }}{% endif %}</small></td>
       <td class="q">{{ r.qty }}</td>
       {% for c in cols %}{% set v = r.per.get(c.set_num, 0) %}<td class="n{{ ' zero' if not v }}{{ ' all' if r.only == c.set_num }}">{{ v or '·' }}</td>{% endfor %}
       {% if other %}<td class="n other{{ ' zero' if not r.extra }}">{{ r.extra or '·' }}</td>{% endif %}
