@@ -502,6 +502,11 @@ async def api_cart_import(request: Request):
         source = (form.get("source") or "BrickOwl")[:20]
         if up is not None and getattr(up, "filename", None):
             data = await up.read()
+            kind = None if data[:5] == b"%PDF-" else _page_kind(data)
+            if kind in ("lego_order", "bo_order"):
+                return await _import_order(ident, info, parts, data)
+            if kind == "lego_bag":
+                return await _import_lego_bag(ident, info, parts, data, False)
             if up.filename.lower().endswith(".pdf") or data[:5] == b"%PDF-":
                 try:
                     text = cartparse.pdf_text(data)
@@ -607,6 +612,74 @@ async def api_sourcing_xml(request: Request):
                     headers={"Content-Disposition": f'attachment; filename="wanted-{time.strftime("%Y%m%d")}.xml"'})
 
 
+def _page_kind(raw):
+    """Which saved page this is, so a page dropped on the wrong import box still ends up in the right place:
+    "lego_order", "bo_order", "lego_bag" (a Pick a Brick bag) or None (a cart page, a PDF, text...)."""
+    try:
+        page = cartparse.page_html(raw)
+    except Exception:
+        return None
+    if cartparse.is_lego_order(page):
+        return "lego_order"
+    if "q-row" in page and re.search(r"Order\s+#\d+\s*\|\s*Brick Owl", page):
+        return "bo_order"
+    if 'data-test="element-cart-item"' in page:
+        return "lego_bag"
+    return None
+
+
+async def _import_order(ident, info, parts, raw):
+    kind = _page_kind(raw)
+    source = "LEGO" if kind == "lego_order" else "BrickOwl"
+    try:
+        order = cartparse.parse_lego_order_page(raw) if source == "LEGO" else cartparse.parse_order_page(raw)
+    except ValueError as e:
+        if kind is None:
+            return JSONResponse({"error": "This is neither a BrickOwl order page nor a LEGO order page. Save the page that lists the order's items. (A BrickOwl Buy Wishlist page goes under Import a BrickOwl cart.)"}, status_code=400)
+        return JSONResponse({"error": str(e)}, status_code=400)
+    old = db.find_order(ident, source, order["order_no"])
+    if old and old["applied_at"]:
+        return JSONResponse({**orders.summary(old), "already": True, "kind": "order"})
+    result = orders.match(info, parts, _figs(ident), order)
+    oid = db.save_order(ident, source, order["order_no"], order["store"], order["total"], {"order": order, "result": result},
+                        replace_id=old["id"] if old else None)
+    s = orders.summary(db.get_order(oid))
+    log.info("order import for %s: #%s, %d lots, %d of %d pieces placed", ident, order["order_no"], s["lots"], s["placed"], s["pieces"])
+    return JSONResponse({**s, "kind": "order"})
+
+
+async def _import_lego_bag(ident, info, parts, raw, complete):
+    try:
+        bag = cartparse.parse_lego_bag(raw)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if not bag["items"] and not bag["unavailable"]:
+        return JSONResponse({"error": "No pieces found in that page's bag. Save the Pick a Brick page while the bag panel lists the pieces."}, status_code=400)
+    items = sourcing.needed_items(info, parts)
+    mine = {str(i["element_id"]): i for i in items if i.get("element_id")}
+    in_bag = {b["element_id"]: b for b in bag["items"]}
+    if complete and not any(el in mine for el in in_bag):
+        return JSONResponse({"error": "None of the pieces in that bag are on this list, so nothing was changed. Is it the bag for a different list?"}, status_code=400)
+
+    def save():
+        for el, b in in_bag.items():
+            db.save_price(el, {"price": b["price"], "tier": None, "available": True, "limit": None})
+        gone = set(bag["unavailable"]) | ({el for el in mine if el not in in_bag} if complete else set())
+        for el in gone:
+            db.save_price(el, None)
+        return gone
+    gone = await run_in_threadpool(save)
+    on_list = [el for el in in_bag if el in mine]
+    short = [el for el in on_list if in_bag[el]["qty"] < mine[el]["qty"]]
+    log.info("LEGO bag import for %s: %d in bag (%d on this list), %d marked not sold, complete=%s", ident, len(in_bag), len(on_list), len(gone), complete)
+    return JSONResponse({
+        "kind": "lego_bag", "in_bag": len(in_bag), "on_list": len(on_list), "not_on_list": len(in_bag) - len(on_list),
+        "pieces": sum(b["qty"] for b in bag["items"]), "subtotal": bag["subtotal"],
+        "not_sold": len(gone), "unknown": 0 if complete else len([el for el in mine if el not in in_bag and el not in gone]),
+        "short": len(short), "complete": complete,
+    })
+
+
 def _figs(ident):
     if ident.startswith("v:"):
         return views.items(views.parse_keys(ident[2:]))[1]
@@ -627,23 +700,9 @@ async def api_orders(request: Request):
     if up is None or not getattr(up, "filename", None):
         return JSONResponse({"error": "Choose the saved order page first."}, status_code=400)
     raw = await up.read()
-    page = cartparse.page_html(raw)
-    source = "LEGO" if cartparse.is_lego_order(page) else "BrickOwl"
-    try:
-        order = cartparse.parse_lego_order_page(raw) if source == "LEGO" else cartparse.parse_order_page(raw)
-    except ValueError as e:
-        if source != "LEGO" and "Brick Owl" not in page:
-            return JSONResponse({"error": "This is neither a BrickOwl order page nor a LEGO order page. Save the page that shows the order's items."}, status_code=400)
-        return JSONResponse({"error": str(e)}, status_code=400)
-    old = db.find_order(ident, source, order["order_no"])
-    if old and old["applied_at"]:
-        return JSONResponse({**orders.summary(old), "already": True})
-    result = orders.match(info, parts, _figs(ident), order)
-    oid = db.save_order(ident, source, order["order_no"], order["store"], order["total"], {"order": order, "result": result},
-                        replace_id=old["id"] if old else None)
-    s = orders.summary(db.get_order(oid))
-    log.info("order import for %s: #%s, %d lots, %d of %d pieces placed", ident, order["order_no"], s["lots"], s["placed"], s["pieces"])
-    return JSONResponse(s)
+    if _page_kind(raw) == "lego_bag":
+        return await _import_lego_bag(ident, info, parts, raw, False)
+    return await _import_order(ident, info, parts, raw)
 
 
 async def api_order(request: Request):
@@ -692,7 +751,7 @@ async def api_lego_bag_import(request: Request):
     """Import a saved LEGO Pick a Brick page (multipart 'file'): every piece in the bag gets LEGO's real
     price and counts as sold by LEGO; pieces in its "Unavailable" box count as not sold. With complete=1
     (the whole list was uploaded to LEGO first), every other piece of this list with an element id is
-    marked not sold as well."""
+    marked not sold as well. An order page chosen here by mistake is imported as an order."""
     ident = request.path_params["ident"]
     info, parts, keys = _target(ident)
     if not info:
@@ -701,36 +760,10 @@ async def api_lego_bag_import(request: Request):
     up = form.get("file")
     if up is None or not getattr(up, "filename", None):
         return JSONResponse({"error": "Choose the saved Pick a Brick page first."}, status_code=400)
-    try:
-        bag = cartparse.parse_lego_bag(await up.read())
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    if not bag["items"] and not bag["unavailable"]:
-        return JSONResponse({"error": "No pieces found in that page's bag. Save the Pick a Brick page while the bag panel lists the pieces."}, status_code=400)
-    complete = str(form.get("complete") or "") in ("1", "true", "on")
-    items = sourcing.needed_items(info, parts)
-    mine = {str(i["element_id"]): i for i in items if i.get("element_id")}
-    in_bag = {b["element_id"]: b for b in bag["items"]}
-    if complete and not any(el in mine for el in in_bag):
-        return JSONResponse({"error": "None of the pieces in that bag are on this list, so nothing was changed. Is it the bag for a different list?"}, status_code=400)
-
-    def save():
-        for el, b in in_bag.items():
-            db.save_price(el, {"price": b["price"], "tier": None, "available": True, "limit": None})
-        gone = set(bag["unavailable"]) | ({el for el in mine if el not in in_bag} if complete else set())
-        for el in gone:
-            db.save_price(el, None)
-        return gone
-    gone = await run_in_threadpool(save)
-    on_list = [el for el in in_bag if el in mine]
-    short = [el for el in on_list if in_bag[el]["qty"] < mine[el]["qty"]]
-    log.info("LEGO bag import for %s: %d in bag (%d on this list), %d marked not sold, complete=%s", ident, len(in_bag), len(on_list), len(gone), complete)
-    return JSONResponse({
-        "in_bag": len(in_bag), "on_list": len(on_list), "not_on_list": len(in_bag) - len(on_list),
-        "pieces": sum(b["qty"] for b in bag["items"]), "subtotal": bag["subtotal"],
-        "not_sold": len(gone), "unknown": 0 if complete else len([el for el in mine if el not in in_bag and el not in gone]),
-        "short": len(short), "complete": complete,
-    })
+    raw = await up.read()
+    if _page_kind(raw) in ("lego_order", "bo_order"):
+        return await _import_order(ident, info, parts, raw)
+    return await _import_lego_bag(ident, info, parts, raw, str(form.get("complete") or "") in ("1", "true", "on"))
 
 
 async def api_sourcing_pab(request: Request):

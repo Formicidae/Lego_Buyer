@@ -1085,6 +1085,28 @@
       try { await api(`/api/sourcing/${ident}/brickowl`, { method: 'POST', body: JSON.stringify({ keys }) }); watchJob(() => srcData && srcData.bo_push.state !== 'running'); }
       catch (e) { toast(e.message, 6000); }
     });
+    // Any of the three import boxes takes any saved page: the server works out which kind it is, and this
+    // shows the result in the box that was used (and opens the orders box for an order).
+    const bagText = (j) => `${j.in_bag} different pieces in LEGO's bag ($${j.subtotal.toFixed(2)} for ${j.pieces} pieces): ${j.on_list} are on this list and now have LEGO's price${j.not_on_list ? `, ${j.not_on_list} are not on it` : ''}.`
+      + (j.not_sold ? ` ${j.not_sold} marked as not sold by LEGO.` : '')
+      + (j.unknown ? ` ${j.unknown} other parts of this list were not in the bag: tick the box and import again if you uploaded the whole list, so they count as not sold.` : '')
+      + (j.short ? ` ${j.short} are in the bag in a smaller quantity than you need (LEGO's limit or stock).` : '');
+    const orderText = (j) => j.already ? `Order #${j.order_no} was already imported and marked as owned; nothing changed.`
+      : `Order #${j.order_no} read: ${j.placed} of ${j.pieces} pieces matched. Nothing is marked yet: use the button under “Import an order you placed”.`;
+    const routed = async (j, st, from) => {
+      if (j.kind === 'order') {
+        st.textContent = (from === 'order' ? '' : 'That is an order page, so it was read as an order. ') + orderText(j);
+        $('#order-box').open = true; await loadOrders();
+        if (from !== 'order') $('#order-box').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return true;
+      }
+      if (j.kind === 'lego_bag') {
+        st.textContent = (from === 'bag' ? '' : 'That is a LEGO Pick a Brick bag, so its prices were read. ') + bagText(j);
+        await loadSet(); renderSourcing();
+        return true;
+      }
+      return false;
+    };
     $('#bo-cart-import').addEventListener('click', async () => {
       const ident = state.isView ? `v:${viewKeys}` : state.setNum;
       const fd = new FormData();
@@ -1099,6 +1121,7 @@
         const r = await fetch(`/api/sourcing/${ident}/carts/import`, { method: 'POST', body: fd });
         const j = await r.json();
         if (!r.ok) { $('#bo-cart-status').textContent = j.error || 'Import failed'; return; }
+        if (await routed(j, $('#bo-cart-status'), 'cart')) { $('#bo-cart-file').value = ''; return; }
         const pw = j.parts_without_lot || [];
         const lots = j.lots ? ` ${j.lots} store lots read, covering ${j.matched} of your parts${j.unmatched.length ? ` — ${j.unmatched.length} store lots not matched: ${j.unmatched.slice(0, 6).map((u) => u.name).join('; ')}${j.unmatched.length > 6 ? '…' : ''}` : ''}${pw.length ? ` — ${pw.length} of your parts have no lot in it: ${pw.slice(0, 6).join('; ')}${pw.length > 6 ? '…' : ''}` : ''}.` : '';
         $('#bo-cart-status').textContent = `Imported ${j.stores.length} store${j.stores.length === 1 ? '' : 's'}, $${j.total.toFixed(2)} incl. shipping${j.lots_missing ? `, ${j.lots_missing} lot(s) unallocated` : ''}.${lots}`;
@@ -1152,9 +1175,8 @@
         const r = await fetch(`/api/sourcing/${srcIdent()}/orders`, { method: 'POST', body: fd });
         const j = await r.json();
         if (!r.ok) { st.textContent = j.error || 'Import failed'; return; }
-        st.textContent = j.already ? `Order #${j.order_no} was already imported and marked as owned; nothing changed.` : `Order #${j.order_no} read: ${j.placed} of ${j.pieces} pieces matched. Nothing is marked yet: use the button below.`;
         $('#order-file').value = '';
-        loadOrders();
+        await routed(j, st, 'order');
       } catch (e) { st.textContent = e.message; }
     });
     $('#lego-bag-import').addEventListener('click', async () => {
@@ -1168,13 +1190,8 @@
         const r = await fetch(`/api/sourcing/${srcIdent()}/lego-bag`, { method: 'POST', body: fd });
         const j = await r.json();
         if (!r.ok) { st.textContent = j.error || 'Import failed'; return; }
-        st.textContent = `${j.in_bag} different pieces in LEGO's bag ($${j.subtotal.toFixed(2)} for ${j.pieces} pieces): ${j.on_list} are on this list and now have LEGO's price${j.not_on_list ? `, ${j.not_on_list} are not on it` : ''}.`
-          + (j.not_sold ? ` ${j.not_sold} marked as not sold by LEGO.` : '')
-          + (j.unknown ? ` ${j.unknown} other parts of this list were not in the bag: tick the box and import again if you uploaded the whole list, so they count as not sold.` : '')
-          + (j.short ? ` ${j.short} are in the bag in a smaller quantity than you need (LEGO's limit or stock).` : '');
         $('#lego-bag-file').value = '';
-        await loadSet();
-        renderSourcing();
+        await routed(j, st, 'bag');
       } catch (e) { st.textContent = e.message; }
     });
     $('#ci-save').addEventListener('click', async () => {
