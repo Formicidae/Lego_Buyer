@@ -1132,13 +1132,18 @@
     });
     // ---------- orders: mark what was bought as owned, and the which-set sorting sheet ----------
     const drawOrders = (list) => {
-      const box = $('#orders-list'); box.replaceChildren();
+      $('#orders-list').replaceChildren(); $('#donor-list').replaceChildren();
       for (const o of list) {
+        const isSet = o.source === 'Set';
+        const box = isSet ? $('#donor-list') : $('#orders-list');
         const row = document.createElement('div'); row.className = 'order-row';
         const per = o.per_list.filter((l) => l.pieces).map((l) => `${l.name} ${l.pieces}`).join(' · ');
-        const left = o.pieces - o.placed;
-        const lines = [`<b>${swapEsc(o.store || 'Order')} #${swapEsc(o.order_no)}</b> · ${o.pieces} pieces in ${o.lots} lots${o.total ? ` · ${money(o.total)}` : ''}`,
-          `${o.placed} pieces matched${per ? `: ${swapEsc(per)}` : ''}`];
+        const left = isSet ? 0 : o.pieces - o.placed;
+        const lines = isSet
+          ? [`<b>${swapEsc(o.order_no)} ${swapEsc(o.store || '')}</b> · ${o.pieces} pieces in ${o.lots} lots`,
+            `<b>${o.placed} pieces in ${o.used_lots} lots overlap</b> with what ${state.isView ? 'these lists still need' : 'this list still needs'}${state.isView && per ? `: ${swapEsc(per)}` : ''}. The set's other ${o.unused_lots} lots are not needed here.`]
+          : [`<b>${swapEsc(o.store || 'Order')} #${swapEsc(o.order_no)}</b> · ${o.pieces} pieces in ${o.lots} lots${o.total ? ` · ${money(o.total)}` : ''}`,
+            `${o.placed} pieces matched${per ? `: ${swapEsc(per)}` : ''}`];
         if (o.unmatched.length) lines.push(`Not on ${state.isView ? 'these lists' : 'this list'}: ${swapEsc(o.unmatched.map((u) => `${u.qty}× ${u.name}`).join('; '))}`);
         if (o.extra.length) lines.push(`More than still needed: ${swapEsc(o.extra.map((u) => `${u.qty}× ${u.name}`).join('; '))}`);
         if (o.flagged.length) lines.push(`Check these matches: ${swapEsc(o.flagged.map((u) => `${u.name} (${u.note})`).join('; '))}`);
@@ -1146,12 +1151,12 @@
           + `<div class="buy-actions">${o.applied_at
             ? `<span class="order-done">✓ ${o.placed} marked as owned</span><button class="btn ghost" data-act="undo" type="button">Undo</button>`
             : `<button class="btn primary" data-act="apply" type="button"${o.placed ? '' : ' disabled'}>Mark ${o.placed} pieces as owned</button>`}
-            <a class="btn ghost" href="/orders/${o.id}/print" target="_blank" rel="noopener">Sorting sheet</a>
+            <a class="btn ghost" href="/orders/${o.id}/print" target="_blank" rel="noopener">${isSet ? 'Parts to pull' : 'Sorting sheet'}</a>
             <button class="btn ghost" data-act="delete" type="button">Remove</button></div>${left && !o.applied_at ? `<div class="hint">${left} piece${left === 1 ? '' : 's'} will not be marked: nothing here still needs ${left === 1 ? 'it' : 'them'}.</div>` : ''}`;
         row.querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', async () => {
           const act = b.dataset.act;
-          if (act === 'delete' && !confirm('Remove this order from the app? Owned counts stay as they are.')) return;
-          if (act === 'undo' && !confirm(`Take the ${o.placed} pieces of this order off the owned counts again?`)) return;
+          if (act === 'delete' && !confirm(`Remove this ${isSet ? 'comparison' : 'order'} from the app? Owned counts stay as they are.`)) return;
+          if (act === 'undo' && !confirm(`Take the ${o.placed} pieces from this ${isSet ? 'set' : 'order'} off the owned counts again?`)) return;
           b.disabled = true;
           try {
             if (act === 'delete') await api(`/api/orders/${o.id}`, { method: 'DELETE' });
@@ -1165,6 +1170,21 @@
     };
     const loadOrders = async () => { try { drawOrders((await api(`/api/sourcing/${srcIdent()}/orders`)).orders); } catch (e) { /* the list stays as it was */ } };
     $('#order-box').addEventListener('toggle', () => { if ($('#order-box').open) loadOrders(); });
+    $('#donor-box').addEventListener('toggle', () => { if ($('#donor-box').open) loadOrders(); });
+    const donorGo = async () => {
+      const st = $('#donor-status'); const num = $('#donor-set').value.trim();
+      if (!num) { st.textContent = 'Type the number of the set you own.'; return; }
+      $('#donor-go').disabled = true; st.textContent = 'Comparing… (a few seconds if the set has to be fetched from Rebrickable)';
+      try {
+        const j = await api(`/api/sourcing/${srcIdent()}/donor`, { method: 'POST', body: JSON.stringify({ set_num: num }) });
+        st.textContent = j.already ? `${j.order_no} was already compared and its ${j.placed} shared pieces are marked as owned.`
+          : `${j.placed} of this list's still-needed pieces are in ${j.order_no} ${j.store}. Nothing is marked yet: use the button below.`;
+        $('#donor-set').value = ''; await loadOrders();
+      } catch (e) { st.textContent = e.message; }
+      $('#donor-go').disabled = false;
+    };
+    $('#donor-go').addEventListener('click', donorGo);
+    $('#donor-set').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); donorGo(); } });
     $('#order-import').addEventListener('click', async () => {
       const st = $('#order-status'); const f = $('#order-file').files[0];
       if (!f) { st.textContent = 'Choose the saved order page first.'; return; }

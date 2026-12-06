@@ -74,6 +74,12 @@ owned* adds those pieces to each list's owned count in one go (with an undo), an
 (`/orders/<id>/print`) prints one row per bag with a column per set, whole-bag rows first. The match
 is stored with the order, so the sheet can be reprinted after everything is marked.
 
+**A set you already own.** For an alternate build or a MOC, *Use parts from a set I already own* on
+the Buy tab takes a set number, compares that set's inventory (spares included; fetched from
+Rebrickable if it isn't loaded) with what the list still needs by part and colour, and says how many
+pieces overlap. The match is kept like an order: mark the shared pieces as owned (with an undo) and
+print the list of parts to pull from the set.
+
 **Cheaper colours.** *Cheaper colours for expensive parts* on the Buy tab takes every part costing at
 least a set amount (50¢ by default, the 40 most expensive), asks Rebrickable which other colours the
 part was made in and how many sets each appeared in, and shows them closest-looking first. Prices are

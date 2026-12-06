@@ -705,6 +705,42 @@ async def api_orders(request: Request):
     return await _import_order(ident, info, parts, raw)
 
 
+async def api_donor_set(request: Request):
+    """POST {"set_num"}: a set that is already owned, compared with this list. Its inventory (the loaded copy,
+    else straight from Rebrickable) is matched like an order, so the pieces the two share can be marked as
+    owned in one go, undone, and printed as a pull list."""
+    ident = request.path_params["ident"]
+    info, parts, keys = _target(ident)
+    if not info:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    body = await request.json()
+    try:
+        want = rebrickable.normalize_set_num(str(body.get("set_num") or ""))
+    except rebrickable.RebrickableError:
+        return JSONResponse({"error": "Type the number of the set you own, e.g. 75424."}, status_code=400)
+    if want in ([l["set_num"] for l in info.get("lists") or []] + [info["set_num"]]):
+        return JSONResponse({"error": "That is this list itself. Type the set whose parts you already have."}, status_code=400)
+    donor = db.get_set(want)
+    if donor:
+        donor_parts = db.set_items(want)[0]
+    else:
+        try:
+            donor, donor_parts, _figs_, _cats, _cols = await run_in_threadpool(rebrickable.fetch_set, want)
+        except rebrickable.RebrickableError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+    order = orders.from_set(donor, donor_parts)
+    if not order["lots"]:
+        return JSONResponse({"error": f"{donor['set_num']} has no parts inventory to compare."}, status_code=400)
+    old = db.find_order(ident, "Set", donor["set_num"])
+    if old and old["applied_at"]:
+        return JSONResponse({**orders.summary(old), "already": True, "kind": "order"})
+    result = orders.match(info, parts, [], order)
+    oid = db.save_order(ident, "Set", donor["set_num"], donor["name"], None, {"order": order, "result": result}, replace_id=old["id"] if old else None)
+    s = orders.summary(db.get_order(oid))
+    log.info("owned set %s against %s: %d of the set's %d pieces are wanted", donor["set_num"], ident, s["placed"], s["pieces"])
+    return JSONResponse({**s, "kind": "order"})
+
+
 async def api_order(request: Request):
     """POST {"action": "apply" | "undo", "who"}: mark the order's pieces as owned on their lists, or take that back.
     DELETE: forget the order (owned counts stay as they are)."""
@@ -741,9 +777,15 @@ async def order_print_page(request: Request):
             per[s["set_num"]] = per.get(s["set_num"], 0) + s["qty"]
         only = next(iter(per)) if len(per) == 1 and not r["extra"] else None
         rows.append({**r, "n": n, "per": per, "only": only})
+    from_set = o["source"] == "Set"
+    if from_set:  # a pull list: only what this list takes out of the owned set
+        rows = [r for r in rows if r["per"]]
+        for r in rows:
+            r["qty"], r["extra"], r["only"] = sum(r["per"].values()), 0, (next(iter(r["per"])) if len(r["per"]) == 1 else None)
+            r["note"] = "; ".join(n for n in (r["note"] or "").split("; ") if n and "more than still needed" not in n)
     totals = {l["set_num"]: sum(r["per"].get(l["set_num"], 0) for r in rows) for l in cols}
     return templates.TemplateResponse(request, "order_print.html", {
-        "o": o, "order": o["data"]["order"], "cols": cols, "rows": rows, "totals": totals,
+        "o": o, "order": o["data"]["order"], "cols": cols, "rows": rows, "totals": totals, "from_set": from_set,
         "other": sum(r["extra"] for r in rows), "pieces": sum(r["qty"] for r in rows)})
 
 
@@ -1231,6 +1273,7 @@ routes = [
     Route("/api/sourcing/{ident}/pick-a-brick.csv", api_sourcing_pab),
     Route("/api/sourcing/{ident}/lego-bag", api_lego_bag_import, methods=["POST"]),
     Route("/api/sourcing/{ident}/orders", api_orders, methods=["GET", "POST"]),
+    Route("/api/sourcing/{ident}/donor", api_donor_set, methods=["POST"]),
     Route("/api/orders/{order_id:int}", api_order, methods=["POST", "DELETE"]),
     Route("/orders/{order_id:int}/print", order_print_page),
     Route("/api/sourcing/{ident}/swaps", api_sourcing_swaps, methods=["GET", "POST"]),

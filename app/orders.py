@@ -67,6 +67,22 @@ def match(info, parts, figs, order):
             if f:
                 hit = [f]
                 row.update(our_name=f["name"], img_url=f.get("img_url"), note="matched by name")
+        elif lot.get("part_num"):
+            # A set that is owned: its inventory names Rebrickable's own part and colour, as the list does.
+            # Failing that the same element, then the same shape in another mould (3069a for 3069b).
+            same = lambda p: p["color_id"] == lot["color_id"]
+            hit = [p for p in usable if same(p) and p["part_num"] == lot["part_num"]]
+            if not hit and lot.get("donor_element"):
+                hit = [p for p in usable if str(p.get("element_id") or "") == str(lot["donor_element"])]
+            if not hit:
+                base = sourcing._base(lot["part_num"])
+                hit = [p for p in usable if same(p) and (sourcing._base(p["part_num"]) == base or base in sourcing._item_ids(p)[0] or lot["part_num"] in sourcing._item_ids(p)[0])]
+                if hit:
+                    row["note"] = "a different mould of the same part"
+            hit.sort(key=lambda p: p["is_spare"])
+            if hit:
+                p = hit[0]
+                row.update(our_name=p["part_name"], color_name=p["color_name"], color_rgb=p.get("color_rgb"), img_url=p.get("img_url"))
         elif lot.get("element_id"):
             # A LEGO order names the exact element, which is shape and colour in one.
             hit = [p for p in usable if str(p.get("element_id") or "") == str(lot["element_id"])]
@@ -113,6 +129,20 @@ def match(info, parts, figs, order):
     return {"lists": lists, "rows": rows}
 
 
+def from_set(set_info, parts):
+    """A set that is already owned, as an "order": one lot per part and colour (spares included, since they
+    are in the box too), to be matched against a list that wants some of the same pieces."""
+    lots = {}
+    for p in parts:
+        k = (p["part_num"], p["color_id"])
+        if k in lots:
+            lots[k]["qty"] += p["quantity"]
+        else:
+            lots[k] = {"name": f"{p['color_name']} {p['part_name']}", "ids": [p["part_num"]], "part_num": p["part_num"], "color_id": p["color_id"],
+                       "donor_element": p.get("element_id"), "qty": p["quantity"], "price": None, "category": "", "img": p.get("img_url"), "minifig": False}
+    return {"order_no": set_info["set_num"], "store": set_info["name"], "date": None, "subtotal": None, "shipping": None, "total": None, "lots": list(lots.values())}
+
+
 def summary(o):
     """What the Buy tab shows for a stored order."""
     res = o["data"]["result"]
@@ -125,12 +155,13 @@ def summary(o):
     rows = res["rows"]
     label = lambda r: f"{r['name']} ({r['element_id']})" if r.get("element_id") else r["name"]
     return {
-        "id": o["id"], "order_no": o["order_no"], "store": o["store"], "date": o["data"]["order"].get("date"), "total": o["total"],
+        "id": o["id"], "source": o["source"], "order_no": o["order_no"], "store": o["store"], "date": o["data"]["order"].get("date"), "total": o["total"],
         "lots": len(rows), "pieces": sum(r["qty"] for r in rows), "placed": sum(s["qty"] for r in rows for s in r["split"]),
         "per_list": list(per.values()), "applied_at": o["applied_at"],
-        "unmatched": [{"name": label(r), "qty": r["qty"]} for r in rows if not r["matched"]],
-        "extra": [{"name": f"{r['color_name']} {r['our_name']}" if r.get("element_id") and r.get("our_name") else label(r), "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
-        "flagged": [{"name": r["name"], "note": r["note"]} for r in rows if r["matched"] and r["split"] and ("by name" in r["note"] or "number only" in r["note"])],
+        "unmatched": [] if o["source"] == "Set" else [{"name": label(r), "qty": r["qty"]} for r in rows if not r["matched"]],
+        "unused_lots": sum(1 for r in rows if not r["split"]), "used_lots": sum(1 for r in rows if r["split"]),
+        "extra": [] if o["source"] == "Set" else [{"name": f"{r['color_name']} {r['our_name']}" if r.get("element_id") and r.get("our_name") else label(r), "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
+        "flagged": [{"name": r["name"], "note": r["note"]} for r in rows if r["matched"] and r["split"] and ("by name" in r["note"] or "number only" in r["note"] or "different mould" in r["note"])],
     }
 
 

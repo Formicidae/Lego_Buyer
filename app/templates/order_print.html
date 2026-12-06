@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Order {{ o.order_no }} sorting sheet · Lego Buyer</title>
+<title>{% if from_set %}Parts from {{ o.order_no }}{% else %}Order {{ o.order_no }} sorting sheet{% endif %} · Lego Buyer</title>
 <style>
   @page { size: letter portrait; margin: 9mm; }
   * { box-sizing: border-box; }
@@ -37,13 +37,13 @@
 <body>
 <div class="tools">
   <button type="button" onclick="window.print()">Print</button>
-  <label>Order rows <select id="sort">
+  <label{% if from_set %} hidden{% endif %}>Order rows <select id="sort">
     <option value="set">by set (whole bags first)</option>
     <option value="page">as on the order page</option>
     <option value="colour">by colour</option>
   </select></label>
 </div>
-<h1>{{ o.store }} order #{{ o.order_no }}: which pieces go to which set</h1>
+<h1>{% if from_set %}Parts to take from {{ o.order_no }} {{ o.store }}{% else %}{{ o.store }} order #{{ o.order_no }}: which pieces go to which set{% endif %}</h1>
 <p class="sub">{{ pieces }} pieces in {{ rows | length }} lots{% if order.date %} · ordered {{ order.date }}{% endif %}{% if o.total %} · ${{ '%.2f' | format(o.total) }}{% endif %}{% if not o.applied_at %} · not yet marked as owned in the app{% endif %}</p>
 <div class="scroll">
 <table>
@@ -72,7 +72,7 @@
   </tr></tfoot>
 </table>
 </div>
-<p class="legend">A black number means the whole bag goes to that set. "Other / extra" is anything no ticked list still needed when the order was imported: pieces for another list, spares, or a lot the app could not match.</p>
+{% if not from_set %}<p class="legend">A black number means the whole bag goes to that set. "Other / extra" is anything no ticked list still needed when the order was imported: pieces for another list, spares, or a lot the app could not match.</p>{% endif %}
 <script>
   const body = document.getElementById('rows'), sel = document.getElementById('sort');
   const names = { {% for c in cols %}{{ c.set_num | tojson }}: {{ c.name | tojson }}, {% endfor %} };
@@ -92,9 +92,10 @@
         rs.sort((a, b) => a.dataset.name < b.dataset.name ? -1 : 1).forEach((r) => body.appendChild(r));
       }
     }
-    try { localStorage.setItem('lb_order_sort', mode); } catch (e) {}
+    {% if not from_set %}try { localStorage.setItem('lb_order_sort', mode); } catch (e) {}{% endif %}
   };
   try { const m = localStorage.getItem('lb_order_sort'); if (m) sel.value = m; } catch (e) {}
+  {% if from_set and cols | length < 2 %}sel.value = 'colour';{% endif %}
   sel.addEventListener('change', draw); draw();
 </script>
 </body>
