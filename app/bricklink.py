@@ -14,6 +14,8 @@ import urllib.parse
 
 import requests
 
+from .config import API_USER_AGENT
+
 BL = {
     "consumer_key": os.environ.get("BRICKLINK_CONSUMER_KEY", ""),
     "consumer_secret": os.environ.get("BRICKLINK_CONSUMER_SECRET", ""),
@@ -58,7 +60,7 @@ def _get(path, **params):
         raise BrickLinkError("BrickLink API credentials are not set (BRICKLINK_* in /etc/lego-buyer.env).")
     url = BASE + path
     params = {k: v for k, v in params.items() if v is not None}
-    r = requests.get(url, params=params, headers={"Authorization": _auth_header("GET", url, params)}, timeout=30)
+    r = requests.get(url, params=params, headers={"Authorization": _auth_header("GET", url, params), "User-Agent": API_USER_AGENT}, timeout=30)
     data = r.json() if r.content else {}
     meta = data.get("meta") or {}
     if r.status_code != 200 or meta.get("code", 200) >= 300:

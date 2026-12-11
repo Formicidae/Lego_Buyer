@@ -4,7 +4,7 @@ import time
 
 import requests
 
-from .config import REBRICKABLE_API_KEY
+from .config import API_USER_AGENT, REBRICKABLE_API_KEY
 
 BASE = "https://rebrickable.com/api/v3/lego"
 
@@ -38,7 +38,7 @@ def _get(path, params=None):
         raise RebrickableError("REBRICKABLE_API_KEY is not set on the server.")
     url = path if path.startswith("http") else f"{BASE}{path}"
     for attempt in range(6):
-        r = requests.get(url, params=params, headers={"Authorization": f"key {REBRICKABLE_API_KEY}"}, timeout=30)
+        r = requests.get(url, params=params, headers={"Authorization": f"key {REBRICKABLE_API_KEY}", "User-Agent": API_USER_AGENT}, timeout=30)
         if r.status_code == 429:
             # Rebrickable asks for ~1 req/s; back off on throttle.
             time.sleep(2 + attempt)

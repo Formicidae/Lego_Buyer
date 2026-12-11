@@ -14,7 +14,9 @@ import requests
 
 from . import rebrickable
 from . import db
-from .config import BRICKOWL_API_KEY, CHROMIUM_PATH
+from .config import API_USER_AGENT, BRICKOWL_API_KEY, CHROMIUM_PATH
+
+API_HEADERS = {"User-Agent": API_USER_AGENT}
 
 BASE = "https://api.brickowl.com/v1"
 
@@ -44,7 +46,7 @@ def _get(path, **params):
     key = api_key()
     if not key:
         raise BrickOwlError("No BrickOwl API key: add it on the Admin page.")
-    r = requests.get(f"{BASE}/{path}", params={"key": key, **params}, timeout=30)
+    r = requests.get(f"{BASE}/{path}", params={"key": key, **params}, headers=API_HEADERS, timeout=30)
     if r.status_code == 401:
         raise BrickOwlError("BrickOwl rejected the API key.")
     if r.status_code == 403:
@@ -474,7 +476,7 @@ def _post(path, **params):
     key = api_key()
     if not key:
         raise BrickOwlError("No BrickOwl API key: add it on the Admin page.")
-    r = requests.post(f"{BASE}/{path}", data={"key": key, **params}, timeout=30)
+    r = requests.post(f"{BASE}/{path}", data={"key": key, **params}, headers=API_HEADERS, timeout=30)
     data = r.json() if r.content else {}
     if r.status_code >= 400 or (isinstance(data, dict) and data.get("error")):
         raise BrickOwlError(str((data or {}).get("error") or f"HTTP {r.status_code}"))
