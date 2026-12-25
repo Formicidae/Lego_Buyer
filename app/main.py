@@ -769,6 +769,17 @@ async def order_print_page(request: Request):
     if not o:
         return Response("No such order", status_code=404)
     res = o["data"]["result"]
+    if o["source"] != "Set" and any(r["matched"] and "on_lists" not in r for r in res["rows"]):
+        # An order matched before the sheet named the lists a part is on: look those up now. Which lists
+        # have a part does not depend on what has been marked since, only the split did.
+        try:
+            info, parts, _keys = _target(o["ident"])
+            if info:
+                fresh = orders.match(info, parts, _figs(o["ident"]), o["data"]["order"])["rows"]
+                for r, f in zip(res["rows"], fresh):
+                    r.setdefault("on_lists", f.get("on_lists") or [])
+        except Exception:
+            log.exception("order %s: could not look up which lists its parts are on", o["id"])
     cols = [l for l in res["lists"] if any(s["set_num"] == l["set_num"] for r in res["rows"] for s in r["split"])]
     rows = []
     for n, r in enumerate(res["rows"]):
@@ -776,7 +787,9 @@ async def order_print_page(request: Request):
         for s in r["split"]:
             per[s["set_num"]] = per.get(s["set_num"], 0) + s["qty"]
         only = next(iter(per)) if len(per) == 1 and not r["extra"] else None
-        rows.append({**r, "n": n, "per": per, "only": only})
+        # For pieces no list still needed: the lists that use this part, with how many each uses.
+        where = ", ".join(f"{l['name']} (uses {l['quantity']})" for l in r.get("on_lists") or []) if r["extra"] and r["matched"] else ""
+        rows.append({**r, "n": n, "per": per, "only": only, "where": where})
     from_set = o["source"] == "Set"
     if from_set:  # a pull list: only what this list takes out of the owned set
         rows = [r for r in rows if r["per"]]

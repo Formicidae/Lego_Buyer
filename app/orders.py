@@ -119,6 +119,13 @@ def match(info, parts, figs, order):
                         row["split"].append({"set_num": m["set_num"], "key": m["key"], "qty": give})
         row["extra"] = left
         row["matched"] = bool(hit)
+        # Every list that has this part at all, so a lot nobody still needs can still be traced to its set.
+        seen = {}
+        for it in hit:
+            for m in _members(it, info):
+                e = seen.setdefault(m["set_num"], {"set_num": m["set_num"], "name": m.get("list_name") or m["set_num"], "quantity": 0})
+                e["quantity"] += m["quantity"]
+        row["on_lists"] = list(seen.values())
         if not hit:
             row["note"] = "not on these lists"
         elif left and not row["split"]:
@@ -160,7 +167,9 @@ def summary(o):
         "per_list": list(per.values()), "applied_at": o["applied_at"],
         "unmatched": [] if o["source"] == "Set" else [{"name": label(r), "qty": r["qty"]} for r in rows if not r["matched"]],
         "unused_lots": sum(1 for r in rows if not r["split"]), "used_lots": sum(1 for r in rows if r["split"]),
-        "extra": [] if o["source"] == "Set" else [{"name": f"{r['color_name']} {r['our_name']}" if r.get("element_id") and r.get("our_name") else label(r), "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
+        "extra": [] if o["source"] == "Set" else [{"name": (f"{r['color_name']} {r['our_name']}" if r.get("element_id") and r.get("our_name") else label(r))
+                                                           + (" (in " + ", ".join(l["name"] for l in r["on_lists"]) + ")" if r.get("on_lists") else ""),
+                                                   "qty": r["extra"]} for r in rows if r["matched"] and r["extra"]],
         "flagged": [{"name": r["name"], "note": r["note"]} for r in rows if r["matched"] and r["split"] and ("by name" in r["note"] or "number only" in r["note"] or "different mould" in r["note"])],
     }
 
